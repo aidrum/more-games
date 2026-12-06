@@ -1,0 +1,56 @@
+# Deploys the site to GitHub Pages with more_games_manifest.json: the SHA-256 of every
+# served file, so the games download only the catalog files and banners that changed.
+# Requires Settings > Pages > Build and deployment > Source: "GitHub Actions".
+name: Deploy Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build site with hash manifest
+        run: |
+          rsync -a --exclude='.*' --exclude='_site' ./ _site/
+          python3 - <<'EOF'
+          import hashlib, json, os
+          files = {}
+          for root, _, names in os.walk("_site"):
+              for name in names:
+                  path = os.path.join(root, name)
+                  key = os.path.relpath(path, "_site").replace(os.sep, "/")
+                  if key == "more_games_manifest.json":
+                      continue
+                  with open(path, "rb") as f:
+                      files[key] = hashlib.sha256(f.read()).hexdigest()
+          with open("_site/more_games_manifest.json", "w", newline="\n") as f:
+              json.dump({"version": 1, "files": files}, f, indent=1, sort_keys=True)
+              f.write("\n")
+          print(f"manifest: {len(files)} files")
+          EOF
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
